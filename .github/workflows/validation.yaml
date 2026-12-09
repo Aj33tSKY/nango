@@ -80,11 +80,11 @@ jobs:
                   npm run docs:generate:llms
                   git config user.name "github-actions[bot]"
                   git config user.email "github-actions[bot]@users.noreply.github.com"
-                  if git diff --quiet docs/llms.txt docs/llms-full.txt docs/api-catalog.txt; then
+                  if git diff --quiet docs/llms.txt docs/llms-full.txt; then
                       echo "No changes to commit."
                       exit 0
                   fi
-                  git add docs/llms.txt docs/llms-full.txt docs/api-catalog.txt
+                  git add docs/llms.txt docs/llms-full.txt
                   git commit -m "chore(docs): regenerate LLM indexes"
                   git push origin "HEAD:${HEAD_REF}"
 
@@ -92,7 +92,7 @@ jobs:
               if: needs.should-run.outputs.should_skip != 'true' && github.event_name != 'pull_request'
               run: |
                   npm run docs:generate:llms
-                  git diff --exit-code docs/llms.txt docs/llms-full.txt docs/api-catalog.txt
+                  git diff --exit-code docs/llms.txt docs/llms-full.txt
 
             - name: Validate YAML
               if: needs.should-run.outputs.should_skip != 'true'
