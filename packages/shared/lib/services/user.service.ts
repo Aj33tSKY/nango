@@ -10,7 +10,7 @@ import type { DBUser, UserRole } from '@nangohq/types';
 import type { Result } from '@nangohq/utils';
 import type { Knex } from 'knex';
 
-const VERIFICATION_EMAIL_EXPIRATION = 3 * 24 * 60 * 60 * 1000;
+const VERIFICATION_EMAIL_EXPIRATION = 2 * 24 * 60 * 60 * 1000;
 const envs = parseEnvs(ENVS);
 
 /** A role as the role columns of a member or invitation. environment_roles is JSONB, which the driver needs as a string. */
