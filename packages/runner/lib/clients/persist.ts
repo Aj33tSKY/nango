@@ -42,6 +42,12 @@ const deleteHardAllRecordsTerminalLineSchema = z.discriminatedUnion('status', [
 ]);
 
 export const SYNC_CONFLICT_ERROR_MESSAGE = 'Conflicting sync detected';
+// TODO: remove with withTaskIdFallback. Set once an older persist rejects `taskId`
+let persistRejectsTaskId = false;
+// Reported to jobs when another run holds the sync's conflict lock
+export const SYNC_CONFLICT_ERROR_TYPE = 'sync_conflict';
+// The lock is already held by the same task, e.g. a repeated delivery of it
+export const SYNC_CONFLICT_SAME_TASK_ERROR_MESSAGE = 'Sync conflict lock held by the same task';
 
 export class PersistClient {
     private baseUrl: string;
@@ -95,6 +101,7 @@ export class PersistClient {
         const body = preSerializedBody ?? (data ? JSON.stringify(data) : null);
         const response = await httpFetch(url, {
             method,
+            expectedStatuses: [409],
             headers: {
                 Authorization: `Bearer ${this.bearer}`,
                 'Content-Type': 'application/json'
@@ -105,7 +112,7 @@ export class PersistClient {
 
         if (!response.ok) {
             const responseData = await response.text();
-            // 409 is an expected outcome (e.g. a sync conflict), callers decide how to handle it
+            // 409 is expected (e.g. a sync conflict), the caller handles it
             if (response.status === 409) {
                 logger.warning(`${method} ${path} failed: status=${response.status} response='${responseData}'`);
             } else {
@@ -563,23 +570,30 @@ export class PersistClient {
         environmentId,
         scriptType,
         syncId,
+        taskId,
         refresh = false,
         ttlMs
     }: {
         environmentId: number;
         scriptType: 'sync';
         syncId: string;
+        taskId: string;
         refresh?: boolean;
         ttlMs: number;
     }): Promise<Result<void>> {
-        const res = await this.fetch<void>({
-            method: 'PUT',
-            path: `/environment/${environmentId}/runner/sync-conflict`,
-            data: { scriptType, syncId, refresh, ttlMs }
-        });
+        const res = await this.withTaskIdFallback((withTaskId) =>
+            this.fetch<void>({
+                method: 'PUT',
+                path: `/environment/${environmentId}/runner/sync-conflict`,
+                data: { scriptType, syncId, ...(withTaskId ? { taskId } : {}), refresh, ttlMs }
+            })
+        );
         if (res.isErr()) {
             if (isPersistErrorCode(res.error.message, 'sync_conflict')) {
                 return Err(new Error(SYNC_CONFLICT_ERROR_MESSAGE));
+            }
+            if (isPersistErrorCode(res.error.message, 'sync_conflict_same_task')) {
+                return Err(new Error(SYNC_CONFLICT_SAME_TASK_ERROR_MESSAGE));
             }
             return Err(new Error(`Failed to acquire sync conflict lock: ${res.error.message}`));
         }
@@ -589,19 +603,37 @@ export class PersistClient {
     public async deleteSyncConflict({
         environmentId,
         scriptType,
-        syncId
+        syncId,
+        taskId
     }: {
         environmentId: number;
         scriptType: 'sync';
         syncId: string;
+        taskId: string;
     }): Promise<Result<void>> {
-        const res = await this.fetch<void>({
-            method: 'DELETE',
-            path: `/environment/${environmentId}/runner/sync-conflict`,
-            data: { scriptType, syncId }
-        });
+        const res = await this.withTaskIdFallback((withTaskId) =>
+            this.fetch<void>({
+                method: 'DELETE',
+                path: `/environment/${environmentId}/runner/sync-conflict`,
+                data: { scriptType, syncId, ...(withTaskId ? { taskId } : {}) }
+            })
+        );
         if (res.isErr()) {
             return Err(new Error(`Failed to release sync conflict lock: ${res.error.message}`));
+        }
+        return res;
+    }
+
+    // TODO: remove once every persist accepts `taskId` on the sync-conflict routes.
+    // An older persist rejects the unknown field with invalid_request: send it again without, and stop sending it.
+    private async withTaskIdFallback(send: (withTaskId: boolean) => Promise<Result<void>>): Promise<Result<void>> {
+        if (persistRejectsTaskId) {
+            return send(false);
+        }
+        const res = await send(true);
+        if (res.isErr() && isPersistErrorCode(res.error.message, 'invalid_request')) {
+            persistRejectsTaskId = true;
+            return send(false);
         }
         return res;
     }

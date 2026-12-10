@@ -89,6 +89,7 @@ describe('RunnerMonitor conflict tracking', () => {
                     environmentId: 1,
                     scriptType: 'sync',
                     syncId: 'sync-123',
+                    taskId: 'task-1',
                     refresh: false,
                     ttlMs: expect.any(Number)
                 });
@@ -122,8 +123,19 @@ describe('RunnerMonitor conflict tracking', () => {
                 expect(deleteSyncConflict).toHaveBeenCalledWith({
                     environmentId: 1,
                     scriptType: 'sync',
-                    syncId: 'sync-untrack'
+                    syncId: 'sync-untrack',
+                    taskId: 'task-untrack'
                 });
+            });
+
+            it('does not release the lock again after an early release', async () => {
+                const nangoProps = createNangoProps({ scriptType: 'sync', syncId: 'sync-early', environmentId: 1 });
+                await monitor.track(nangoProps, 'task-early', { persistClient });
+
+                await monitor.releaseConflict('task-early');
+                await monitor.untrack('task-early');
+
+                expect(deleteSyncConflict).toHaveBeenCalledTimes(1);
             });
         });
 
@@ -138,9 +150,21 @@ describe('RunnerMonitor conflict tracking', () => {
                     environmentId: 1,
                     scriptType: 'sync',
                     syncId: 'sync-refresh',
+                    taskId: 'task-refresh',
                     refresh: true,
                     ttlMs: expect.any(Number)
                 });
+            });
+
+            it('does not take the lock again once it was released', async () => {
+                const nangoProps = createNangoProps({ scriptType: 'sync', syncId: 'sync-released', environmentId: 1 });
+                await monitor.track(nangoProps, 'task-released', { persistClient });
+                await monitor.releaseConflict('task-released');
+                putSyncConflict.mockClear();
+
+                await monitor.trackForConflicts('task-released', { refresh: true });
+
+                expect(putSyncConflict).not.toHaveBeenCalled();
             });
         });
     });
